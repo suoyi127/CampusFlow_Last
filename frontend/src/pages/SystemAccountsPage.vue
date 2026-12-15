@@ -12,7 +12,8 @@ const opened = ref(false), selected = ref<ManagedAccount | null>(null)
 const form = reactive({ username: '', password: '', role: 'USER' as Role, enabled: true })
 const busy = ref(false), saveError = ref(''), conflict = ref(false)
 const { loading, error, refresh } = usePolling(async signal => {
-  result.value = await api<Page<ManagedAccount>>(`/system/accounts?${applied.value}&page=${page.value}&pageSize=20`, { signal })
+  const response = await api<Page<ManagedAccount>>(`/system/accounts?${applied.value}&page=${page.value}&pageSize=20`, { signal })
+  if (!signal.aborted) result.value = response
 })
 function filter() {
   const query = new URLSearchParams()

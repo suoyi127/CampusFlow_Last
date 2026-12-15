@@ -50,3 +50,24 @@ test('leaving the page aborts the current request and cancels future polls', asy
   expect(pending?.aborted).toBe(true)
   expect(attempts).toBe(1)
 })
+
+test('主动刷新抢占慢请求，旧请求结束和定时轮询均不影响最新查询', async () => {
+  vi.useFakeTimers()
+  const calls: { signal: AbortSignal, finish: () => void }[] = []
+  const mounted = mountPolling(signal => new Promise<void>(resolve => calls.push({ signal, finish: resolve })))
+  try {
+    void mounted.polling.refresh()
+    const latest = mounted.polling.refresh()
+    expect(calls.map(call => call.signal.aborted)).toEqual([true, true, false])
+    calls[1].finish()
+    calls[0].finish()
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(calls).toHaveLength(3)
+    expect(mounted.polling.loading.value).toBe(true)
+    expect(mounted.polling.error.value).toBe('')
+    calls[2].finish()
+    await latest
+    expect(mounted.polling.loading.value).toBe(false)
+    expect(mounted.polling.error.value).toBe('')
+  } finally { mounted.unmount() }
+})

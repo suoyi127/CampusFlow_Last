@@ -18,6 +18,15 @@ public class SpaceService {
         this.mapper = mapper; this.hardware = hardware; this.audit = audit;
     }
     public List<StudySpace> all() { return mapper.selectList(new QueryWrapper<StudySpace>().eq("data_origin", "REAL").orderByAsc("id")); }
+    public List<StudySpace> recommendationCandidates(String name, String type) {
+        // LOCATE 按字面匹配，避免名称里的 %、_ 被当成通配符。
+        var query = new QueryWrapper<StudySpace>().eq("data_origin", "REAL")
+            .eq("enabled", true).eq("coordinate_system", "GCJ02");
+        if (name != null && !name.trim().isEmpty()) query.apply("LOCATE({0}, name) > 0", name.trim());
+        if (type != null && !type.isEmpty()) query.eq("type", type);
+        return mapper.selectList(query);
+    }
+
     public StudySpace get(long id) {
         var space = mapper.selectById(id);
         if (space == null || !"REAL".equals(space.dataOrigin)) throw new BusinessException(404, "SPACE_NOT_FOUND", "空间不存在");

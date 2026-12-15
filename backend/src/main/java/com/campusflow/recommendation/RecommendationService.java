@@ -7,6 +7,9 @@ import com.campusflow.review.*;
 import com.campusflow.system.ConfigService;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import java.nio.ByteBuffer;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.*;
 import java.util.*;
 
@@ -36,9 +39,8 @@ public class RecommendationService {
         boolean checkOpen = query.startAt() != null || duration > 0 || !Boolean.FALSE.equals(query.openOnly());
         List<SpaceCard> cards = new ArrayList<>();
         var candidates = new ArrayList<StudySpace>();
-        for (var space : spaces.all()) {
-            if (!space.enabled) continue;
-            // 未知坐标系不能与高德起点混算距离，管理员确认后才纳入推荐。
+        for (var space : spaces.recommendationCandidates(query.name(), query.type())) {
+            // MySQL 排序规则可能忽略大小写，保留原有精确匹配语义。
             if (!"GCJ02".equals(space.coordinateSystem)) continue;
             if (query.name() != null && !space.name.contains(query.name().trim())) continue;
             if (query.type() != null && !query.type().isEmpty() && !space.type.equals(query.type())) continue;
@@ -49,7 +51,7 @@ public class RecommendationService {
         }
         var config = configs.current();
         var snapshots = statuses.snapshots(candidates,now,config);
-        var summaries = reviews.summaries();
+        var summaries = reviews.summaries(candidates.stream().map(space -> space.id).toList());
         for (var space : candidates) {
             var card = card(space, latitude, longitude, now,summaries.getOrDefault(space.id,ReviewSummary.empty()), snapshots.get(space.id),config);
             if (query.minQuiet() != null && (card.status().quietLevel() == null || card.status().quietLevel() < query.minQuiet())) continue;
@@ -73,8 +75,24 @@ public class RecommendationService {
         if (start.isAfter(now.plusSeconds(60))) warnings.add("人数和噪声反映当前状态，不代表预计到达时的状态");
         if (cards.isEmpty()) warnings.add("没有空间满足全部条件；可扩大距离、放宽安静或拥挤要求、取消部分设施。缺失实时数据不能证明满足实时条件。");
         return Map.of("items", cards.subList(from, Math.min(cards.size(), from + size)), "total", cards.size(),
-            "page", page, "pageSize", size, "calculatedAt", now, "warnings", warnings);
+            "page", page, "pageSize", size, "calculatedAt", now, "warnings", warnings,
+            "rankingVersion", rankingVersion(cards));
     }
+    // 对分页前的完整有序 ID 序列计算摘要。时间变化不影响版本，成员替换或换位会改变版本。
+    private static String rankingVersion(List<SpaceCard> cards) {
+        try {
+            var digest = MessageDigest.getInstance("SHA-256");
+            var buffer = ByteBuffer.allocate(Long.BYTES);
+            for (var card : cards) {
+                buffer.putLong(0, card.space().id);
+                digest.update(buffer.array());
+            }
+            return HexFormat.of().formatHex(digest.digest());
+        } catch (NoSuchAlgorithmException failure) {
+            throw new IllegalStateException("无法生成空间排序版本", failure);
+        }
+    }
+
     @Transactional(readOnly=true, isolation=org.springframework.transaction.annotation.Isolation.REPEATABLE_READ) public SpaceCard detail(long id, double latitude, double longitude) {
         var space = spaces.get(id);
         if (!space.enabled) throw new BusinessException(409,"SPACE_DISABLED","空间已停用，暂不可查询或提交新评价");

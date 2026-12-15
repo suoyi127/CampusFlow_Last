@@ -1,6 +1,8 @@
 # CampusFlow 校园学习空间
 
-Android 与 Spring Boot 后端现仅使用真实 MySQL 数据库及硬件上报。生产程序不初始化演示账号或空间，不生成模拟人数、噪声或虚拟到访，不提供模拟控制接口。
+Android 与 Spring Boot 后端现仅使用真实 MySQL 数据库及硬件上报。正式迁移预置湖南科技大学第一教学楼 48 间真实教室的基础资料，初始全部停用。生产程序不预置演示账号或模拟设备，不生成模拟人数、噪声或虚拟到访，不提供模拟控制接口。
+
+交付前请按[竞赛演示与部署验收清单](docs/delivery-checklist.md)逐项核对。
 
 ## 本机启动
 
@@ -12,7 +14,7 @@ Android 与 Spring Boot 后端现仅使用真实 MySQL 数据库及硬件上报�
 powershell -ExecutionPolicy Bypass -File scripts/initialize-real-database.ps1
 ```
 
-脚本在本机提示输入 MySQL 管理员凭据，创建 campusflow 数据库及 campusflow_app 专用账号，随机应用数据库口令仅保存到被忽略的 backend/data/mysql-local.properties。不导入样例业务数据。
+脚本在本机提示输入 MySQL 管理员凭据，创建 campusflow 数据库及 campusflow_app 专用账号，随机应用数据库口令仅保存到被忽略的 backend/data/mysql-local.properties。首次启动后端时，Flyway 执行正式迁移，V2 导入 48 间教室，V3 校正楼栋坐标。此时学生搜索为空属于正常现象，须由数据管理员核实开放日和时间后逐间启用，见下文「首次启用一教教室」。
 
 构建和启动：
 
@@ -27,17 +29,15 @@ powershell -ExecutionPolicy Bypass -File scripts/start-backend-local.ps1
 
 ## Android 手机访问
 
-手机通过 USB 调试授权后执行：
+Android 默认连接 `https://139.159.155.248`，构建时确定服务地址，应用内没有服务器切换或演示模式。调试包读取 `DEBUG_BACKEND_BASE_URL`，发布包读取 `RELEASE_BACKEND_BASE_URL`。优先级依次为 Gradle 属性、环境变量、App 工程的 local.properties。仅接受手机可达且证书受信任的 HTTPS 根地址，可带端口，不要附加 /api、查询参数或片段。Android 禁止明文流量，仅转发本机 HTTP 8080 端口无法连接。
 
-```powershell
-D:\develop\sdk\android\platform-tools\adb.exe -s 手机序列号 reverse tcp:8080 tcp:8080
-```
+独立联调时，先为测试后端配置 HTTPS 入口，将 `TEST_BACKEND_BASE_URL` 设为对应根地址（Gradle 属性或环境变量），在 App 目录执行 `.\gradlew.bat -PtestBackend=true :app:assembleDebug` 并安装新包。缺少测试地址时构建会停止。此选项不修改发布包。核对 Web 的 API 代理与手机使用同一套后端和数据库。
 
-App 默认访问 http://127.0.0.1:8080，由 ADB 转发到电脑后端；拔线或重连后需要重新建立转发。脱离 USB 时使用手机可达的局域网地址，发布环境使用 HTTPS。Android 没有演示模式。地图 SDK 与自动定位尚未实现，附近搜索需要手动设置实际 GCJ-02 起点。
+客户端已集成高德地图、地点搜索、地图选点和前台定位，使用 GCJ-02 坐标。首次使用需同意高德服务说明，定位需授予前台位置权限，未授权时仍可搜索地点并确认起点。检查高德 Key 与包名、实际签名 SHA1 的绑定，详见 [Android 工程说明](../App/README.md)。
 
 ## 数据与权限
 
-公开注册创建 USER；SERVER_ADMIN 创建真实 DATA_ADMIN 账号，后者录入真实空间、发现设备并绑定。三角色互不继承。初始没有空间和设备时界面显示空状态，不能用空列表证明硬件联调完成。
+公开注册创建 USER；SERVER_ADMIN 创建真实 DATA_ADMIN 账号，后者录入真实空间、发现设备并绑定。三角色互不继承。新库的 48 间教室初始均停用，学生端搜索为空，设备发现列表取决于实际联网情况，不能用空列表证明硬件联调完成。
 
 硬件经 MQTT checkin/+/events 与 checkin/+/telemetry 上传，后端在事务提交后确认。设备上线后进入发现列表，绑定后接收事实记录。无设备、离线、过期或无效读数返回未知；不回退到旧模拟表。服务器概况和设备在线状态均只读。
 
@@ -45,7 +45,7 @@ App 默认访问 http://127.0.0.1:8080，由 ADB 转发到电脑后端；拔线�
 
 ## 测试和接口
 
-本次正式后端 mvn clean verify 的 48 项测试通过，其中真实建库结构、注册、权限、版本冲突、评价与硬件处理在隔离数据库验证。实际 MySQL 已验证 admin 登录、会话与真实概况。Android 构建、23 项单元测试、3 项登录界面测试以及 3 项真实服务器管理员接口测试通过。实际设备指标尚需设备上线后验收。
+2026-12-16 软件验收记录：后端 `mvn clean verify` 通过 65 项测试，Android 通过 45 项本地单元测试，Web 通过 45 项自动化测试。正式 JAR 已在独立 MySQL 空库验证 V1–V5 迁移。上述结果不覆盖正式签名的高德授权、手机与 ESP32 实物闭环或生产规模压测。详见[交付验收清单](docs/delivery-checklist.md)。
 
 - [认证与空间接口](docs/contracts/initial-api.md)
 - [评价接口](docs/contracts/reviews-api.md)

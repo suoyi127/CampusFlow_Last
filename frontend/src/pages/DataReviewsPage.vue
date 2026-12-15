@@ -17,7 +17,10 @@ const reason = ref('')
 const busy = ref(false)
 const decisionError = ref('')
 const conflict = ref(false)
-const { loading, error, refresh } = usePolling(async signal => { result.value = await api<Page<ReviewView>>(`/data/reviews?${applied.value}&page=${page.value}&pageSize=10`, { signal }) })
+const { loading, error, refresh } = usePolling(async signal => {
+  const response = await api<Page<ReviewView>>(`/data/reviews?${applied.value}&page=${page.value}&pageSize=10`, { signal })
+  if (!signal.aborted) result.value = response
+})
 function filter() {
   const query = new URLSearchParams()
   for (const [key,value] of Object.entries(filters)) if (value !== null && value !== undefined && value !== '') query.set(key,String(value))

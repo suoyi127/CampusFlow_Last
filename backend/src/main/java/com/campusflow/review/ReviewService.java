@@ -7,6 +7,7 @@ import com.campusflow.space.SpaceService;
 import com.campusflow.system.AuditService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import java.sql.ResultSet;
@@ -139,10 +140,17 @@ public class ReviewService {
     private static ReviewSummary readSummary(ResultSet row) throws SQLException {
         long count=row.getLong("total");return new ReviewSummary(count,count==0?null:row.getDouble("environment_average"),count==0?null:row.getDouble("facility_average"));
     }
-    @Transactional(readOnly=true) public Map<Long,ReviewSummary> summaries() {
-        var result=new HashMap<Long,ReviewSummary>();
-        jdbc.query("SELECT space_id,COUNT(*) AS total,AVG(environment_score) AS environment_average,AVG(facility_score) AS facility_average FROM space_review WHERE status='APPROVED' GROUP BY space_id",
-            (org.springframework.jdbc.core.RowCallbackHandler)row->result.put(row.getLong("space_id"),readSummary(row)));
+    @Transactional(readOnly=true)
+    public Map<Long,ReviewSummary> summaries(List<Long> spaceIds) {
+        if (spaceIds.isEmpty()) return Map.of();
+        // 复用当前事务的读快照和 idx_review_public，避免跨请求缓存保留已撤回的评分。
+        var result = new HashMap<Long,ReviewSummary>();
+        new NamedParameterJdbcTemplate(jdbc).query("""
+            SELECT space_id, COUNT(*) AS total, AVG(environment_score) AS environment_average,
+                   AVG(facility_score) AS facility_average
+            FROM space_review WHERE space_id IN (:ids) AND status='APPROVED' GROUP BY space_id
+            """, Map.of("ids", spaceIds),
+            (org.springframework.jdbc.core.RowCallbackHandler) row -> result.put(row.getLong("space_id"), readSummary(row)));
         return result;
     }
 }

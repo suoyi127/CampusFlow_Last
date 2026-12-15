@@ -12,7 +12,8 @@ const route = useRoute()
 const card = ref<SpaceCard | null>(null)
 const { error, loading, refresh, elapsedSeconds } = usePolling(async signal => {
   const origin = detailOrigin(route.query)
-  card.value = await api<SpaceCard>(`/spaces/${route.params.id}?latitude=${origin.latitude}&longitude=${origin.longitude}`, { signal })
+  const response = await api<SpaceCard>(`/spaces/${route.params.id}?latitude=${origin.latitude}&longitude=${origin.longitude}`, { signal })
+  if (!signal.aborted) card.value = response
 })
 </script>
 

@@ -28,6 +28,28 @@ class ReviewIntegrationTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired PasswordEncoder encoder;
     @Autowired com.campusflow.space.SpaceMapper spaceMapper;
+    @Autowired com.campusflow.review.ReviewService reviews;
+    @Autowired com.campusflow.space.SpaceService spaces;
+
+    @Test void restrictSummaryToCandidatesAndReflectRevocation() throws Exception {
+        var user = login("student");
+        var admin = login("data_admin");
+        var approved = decision(admin, submit(user, 5, 3, 0), "APPROVE", "");
+        Assertions.assertTrue(reviews.summaries(java.util.List.of()).isEmpty());
+        Assertions.assertTrue(reviews.summaries(java.util.List.of(7L)).isEmpty());
+        Assertions.assertEquals(1, reviews.summaries(java.util.List.of(6L)).get(6L).count());
+        decision(admin, approved, "REVOKE", "修改后重新提交");
+        Assertions.assertTrue(reviews.summaries(java.util.List.of(6L)).isEmpty());
+    }
+
+    @Test void staticCandidatesUseLiteralNameAndEnabledType() {
+        var room = spaces.get(6L);
+        Assertions.assertTrue(spaces.recommendationCandidates(" " + room.name + " ", room.type)
+            .stream().anyMatch(s -> java.util.Objects.equals(s.id, room.id)));
+        Assertions.assertTrue(spaces.recommendationCandidates("%_", null).isEmpty());
+        Assertions.assertTrue(spaces.recommendationCandidates(room.name, "UNKNOWN").isEmpty());
+    }
+
     @BeforeEach void secondUser() {
         jdbc.update("INSERT INTO sys_user(username,password_hash,role,enabled,created_at) VALUES(?,?,'USER',TRUE,CURRENT_TIMESTAMP)","review_test_other",encoder.encode("Demo@123456"));
     }

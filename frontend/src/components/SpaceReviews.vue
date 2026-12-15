@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { onUnmounted, ref } from 'vue'
 import { account, api } from '../api'
 import type { MySpaceReview, PublicReviewPage, ReviewView } from '../reviewTypes'
 import { reviewIsOlder } from '../reviewTypes'
@@ -36,19 +36,46 @@ function changePage(next: number) {
   requestedPage.value = next
   void refresh()
 }
-async function loadOwn(signal?: AbortSignal) {
-  if (account.value?.role !== 'USER') return
-  ownLoading.value = true
-  try {
-    const latest = await api<MySpaceReview>(`/user/reviews/${props.spaceId}`, { signal })
-    // 保存期间启动的旧查询可能更晚返回，不能把已确认的新版本回退。
-    if (!reviewIsOlder(own.value?.review ?? null, latest.review)) own.value = latest
-    ownError.value = ''
-  }
-  catch (failure) { ownError.value = failure instanceof Error ? failure.message : '本人评价加载失败' }
-  finally { ownLoading.value = false }
+let ownRequest: AbortController | undefined
+
+function cancelOwn() {
+  ownRequest?.abort()
+  ownRequest = undefined
+  ownLoading.value = false
 }
-function saved(review: ReviewView) { own.value = { review, spaceEnabled: review.spaceEnabled }; void refresh() }
+onUnmounted(cancelOwn)
+
+async function loadOwn(parent?: AbortSignal) {
+  if (account.value?.role !== 'USER' || parent?.aborted) return
+  // 手动重试也拥有独立的取消句柄，父轮询只能取消自己启动的子请求。
+  cancelOwn()
+  const request = new AbortController()
+  ownRequest = request
+  const abort = () => request.abort()
+  parent?.addEventListener('abort', abort, { once: true })
+  ownLoading.value = true
+  ownError.value = ''
+  try {
+    const latest = await api<MySpaceReview>(`/user/reviews/${props.spaceId}`, { signal: request.signal })
+    if (request.signal.aborted || ownRequest !== request) return
+    if (!reviewIsOlder(own.value?.review ?? null, latest.review)) own.value = latest
+  } catch (failure) {
+    if (request.signal.aborted || ownRequest !== request) return
+    ownError.value = failure instanceof Error ? failure.message : '本人评价加载失败'
+  } finally {
+    parent?.removeEventListener('abort', abort)
+    if (ownRequest === request) {
+      ownRequest = undefined
+      ownLoading.value = false
+    }
+  }
+}
+function saved(review: ReviewView) {
+  cancelOwn()
+  ownError.value = ''
+  own.value = { review, spaceEnabled: review.spaceEnabled }
+  void refresh()
+}
 </script>
 
 <template>
