@@ -35,7 +35,7 @@ public class RecommendationService {
         int duration = query.durationMinutes() == null ? 0 : query.durationMinutes();
         boolean checkOpen = query.startAt() != null || duration > 0 || !Boolean.FALSE.equals(query.openOnly());
         List<SpaceCard> cards = new ArrayList<>();
-        var summaries=reviews.summaries();
+        var candidates = new ArrayList<StudySpace>();
         for (var space : spaces.all()) {
             if (!space.enabled) continue;
             // 未知坐标系不能与高德起点混算距离，管理员确认后才纳入推荐。
@@ -44,8 +44,14 @@ public class RecommendationService {
             if (query.type() != null && !query.type().isEmpty() && !space.type.equals(query.type())) continue;
             if (!facilities(space).containsAll(required)) continue;
             if (checkOpen && !OpeningHours.covers(space, start, duration)) continue;
-            var card = card(space, latitude, longitude, now,summaries.getOrDefault(space.id,ReviewSummary.empty()));
-            if (card.distanceMeters() > (query.maxDistance() == null ? 3000 : query.maxDistance())) continue;
+            if (distance(latitude, longitude, space.latitude, space.longitude) > (query.maxDistance() == null ? 3000 : query.maxDistance())) continue;
+            candidates.add(space);
+        }
+        var config = configs.current();
+        var snapshots = statuses.snapshots(candidates,now,config);
+        var summaries = reviews.summaries();
+        for (var space : candidates) {
+            var card = card(space, latitude, longitude, now,summaries.getOrDefault(space.id,ReviewSummary.empty()), snapshots.get(space.id),config);
             if (query.minQuiet() != null && (card.status().quietLevel() == null || card.status().quietLevel() < query.minQuiet())) continue;
             if (query.maxOccupancy() != null && (card.status().occupancyRate() == null || card.status().occupancyRate() > query.maxOccupancy())) continue;
             cards.add(card);
@@ -74,14 +80,14 @@ public class RecommendationService {
         if (!space.enabled) throw new BusinessException(409,"SPACE_DISABLED","空间已停用，暂不可查询或提交新评价");
         if (!"GCJ02".equals(space.coordinateSystem))
             throw new BusinessException(409,"COORDINATES_UNCONFIRMED","空间坐标尚未由管理员确认");
-        return card(space, latitude, longitude, clock.instant(),reviews.summary(id));
+        var now = clock.instant();
+        return card(space, latitude, longitude, now,reviews.summary(id),statuses.current(space,now),configs.current());
     }
-    private SpaceCard card(StudySpace space, double latitude, double longitude, Instant now,ReviewSummary summary) {
-        var status = statuses.current(space, now);
+    private SpaceCard card(StudySpace space, double latitude, double longitude, Instant now,ReviewSummary summary,
+                           com.campusflow.status.SpaceStatus status, com.campusflow.system.RuntimeConfig config) {
         double distance = distance(latitude, longitude, space.latitude, space.longitude);
         double quiet = status.quietLevel() == null ? 0 : (status.quietLevel() - 1) / 4.0;
         double free = status.occupancyRate() == null ? 0 : 1 - status.occupancyRate();
-        var config=configs.current();
         double score = (Math.max(0, 1 - distance / 3000) * config.distanceWeight() + quiet * config.quietWeight()
             + free * config.freeWeight() + facilities(space).size() / 4.0 * config.facilityWeight()) * 100;
         var reasons = new ArrayList<String>();

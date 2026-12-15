@@ -13,10 +13,29 @@ const own = ref<MySpaceReview | null>(null)
 const ownError = ref('')
 const ownLoading = ref(false)
 const page = ref(1)
+const requestedPage = ref(1)
 const { loading, error, refresh } = usePolling(async signal => {
-  published.value = await api<PublicReviewPage>(`/spaces/${props.spaceId}/reviews?page=${page.value}&pageSize=5`, { signal })
+  const fetchPage = (number: number) =>
+    api<PublicReviewPage>(`/spaces/${props.spaceId}/reviews?page=${number}&pageSize=5`, { signal })
+  let target = requestedPage.value
+  let response = await fetchPage(target)
+  // 评价撤回或审核后末页可能消失，回到最后一个可用页。
+  const last = Math.max(1, Math.ceil(response.total / 5))
+  if (target > last) {
+    target = last
+    response = await fetchPage(target)
+  }
+  // 页码与内容在同一次渲染提交，失败保留原页并可重试。
+  if (signal.aborted) return
+  published.value = response
+  requestedPage.value = page.value = target
   await loadOwn(signal)
 })
+function changePage(next: number) {
+  if (loading.value) return
+  requestedPage.value = next
+  void refresh()
+}
 async function loadOwn(signal?: AbortSignal) {
   if (account.value?.role !== 'USER') return
   ownLoading.value = true
@@ -47,7 +66,7 @@ function saved(review: ReviewView) { own.value = { review, spaceEnabled: review.
         </article>
       </div>
       <p v-if="!published.items.length" class="muted">暂无已通过的评价。</p>
-      <el-pagination v-if="published.total > 5" v-model:current-page="page" :page-size="5" :total="published.total" layout="prev, pager, next" @current-change="refresh" />
+      <el-pagination v-if="published.total > 5" :current-page="page" :disabled="loading" :page-size="5" :total="published.total" layout="prev, pager, next" @current-change="changePage" />
     </template>
   </section>
   <section v-if="account?.role === 'USER'" class="panel detail-panel"><h2>我的评价</h2>

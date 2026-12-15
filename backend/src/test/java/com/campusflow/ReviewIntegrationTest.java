@@ -94,6 +94,25 @@ class ReviewIntegrationTest {
         Assertions.assertEquals(1L,jdbc.queryForObject("SELECT COUNT(*) FROM space_review WHERE space_id=6",Long.class));
         decision(admin,changed,"APPROVE","");
     }
+    @Test void recommendationProfileIsScopedToTheAccountAndInvalidatedByReviewEdits() throws Exception {
+        String path = "/api/user/recommendation-profile";
+        var user = login("student");
+        var other = login("review_test_other");
+        var review = submit(user, 1, 4, 0);
+        var profile = json.writeValueAsString(Map.of("preferences", java.util.List.of(Map.of(
+            "aspect", "QUIET", "direction", "AVOID", "strength", 5,
+            "evidenceReviewIds", java.util.List.of(review.get("id").asLong())))));
+        jdbc.update("UPDATE user_study_profile SET profile_json = ?, next_attempt_at = NULL WHERE user_id = ?",
+            profile, review.get("userId").asLong());
+
+        mvc.perform(get(path)).andExpect(status().isUnauthorized());
+        mvc.perform(get(path).session(login("data_admin"))).andExpect(status().isForbidden());
+        mvc.perform(get(path).session(other)).andExpect(status().isOk()).andExpect(jsonPath("preferences").isEmpty());
+        mvc.perform(get(path).session(user)).andExpect(status().isOk()).andExpect(jsonPath("preferences[0].aspect").value("QUIET"));
+
+        submit(user, 5, 4, review.get("version").asLong());
+        mvc.perform(get(path).session(user)).andExpect(status().isOk()).andExpect(jsonPath("preferences").isEmpty());
+    }
     @Test void validationOwnershipRoleAndDisabledSpaceAreEnforced() throws Exception {
         var user=login("student"); var other=login("review_test_other"); var admin=login("data_admin"); var server=login("server_admin");
         mvc.perform(get("/api/user/reviews").session(admin)).andExpect(status().isForbidden());

@@ -23,10 +23,18 @@ public class StatusService {
     @Transactional(readOnly=true, isolation=org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
     public SpaceStatus current(StudySpace space, Instant now) {
         if(hardware.bound(space.id)) return hardware.current(space,now,0);
+        return missing(space, now, configs.current().validitySeconds());
+    }
+    public Map<Long,SpaceStatus> snapshots(List<StudySpace> spaces, Instant now, com.campusflow.system.RuntimeConfig config) {
+        var result = hardware.snapshots(spaces,now,config,0);
+        for (var space : spaces) result.computeIfAbsent(space.id, id -> missing(space,now,config.validitySeconds()));
+        return result;
+    }
+    private SpaceStatus missing(StudySpace space, Instant now, int validity) {
         // 未绑定设备时不推断人数或噪声，也不回退历史模拟表。
         return new SpaceStatus(space.id, 0, null, null, space.capacity, null, null, null,
             null, "MISSING", "MISSING", "OFFLINE", null, null, now,
-            configs.current().validitySeconds(), "HARDWARE");
+            validity, "HARDWARE");
     }
     static Instant timestamp(Object value) {
         // MySQL 驱动返回 LocalDateTime，H2 返回 Timestamp；两者都按约定的 UTC 解释。

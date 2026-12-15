@@ -47,7 +47,7 @@ class AmapIntegrationTest {
         var body=json.createObjectNode().put("name","坐标链路验证").put("type","STUDY_ROOM")
             .put("address","测试地址").put("latitude",latitude).put("longitude",longitude)
             .put("capacity",10000).put("openTime","00:00").put("closeTime","23:59")
-            .put("allDay",true).put("description","").put("enabled",true).put("coordinateSystem","GCJ02");
+            .put("version",1).put("allDay",true).put("description","").put("enabled",true).put("coordinateSystem","GCJ02");
         body.putArray("openDays").add(1);body.putArray("facilities").add("SEAT");
         mvc.perform(put("/api/data/spaces/6").session(login("data_admin")).with(csrf()).contentType("application/json")
             .content(body.toString())).andExpect(status().isOk())
@@ -70,7 +70,7 @@ class AmapIntegrationTest {
         var body=json.createObjectNode().put("name","湖畔学习亭").put("type","OUTDOOR")
             .put("address","测试地址").put("latitude",31.227).put("longitude",121.471)
             .put("capacity",16).put("openTime","00:00").put("closeTime","23:59")
-            .put("allDay",true).put("description","").put("enabled",true).put("coordinateSystem","WGS84");
+            .put("version",1).put("allDay",true).put("description","").put("enabled",true).put("coordinateSystem","WGS84");
         body.putArray("openDays").add(1);body.putArray("facilities").add("SEAT");
         mvc.perform(put("/api/data/spaces/6").session(admin).with(csrf()).contentType("application/json")
             .content(body.toString())).andExpect(status().isBadRequest());
@@ -81,6 +81,8 @@ class AmapIntegrationTest {
         body.put("coordinateSystem","GCJ02");
         mvc.perform(put("/api/data/spaces/6").session(admin).with(csrf()).contentType("application/json")
             .content(body.toString())).andExpect(status().isOk()).andExpect(jsonPath("coordinateSystem").value("GCJ02"));
+        mvc.perform(put("/api/data/spaces/6").session(admin).with(csrf()).contentType("application/json")
+            .content(body.toString())).andExpect(status().isConflict()).andExpect(jsonPath("code").value("SPACE_VERSION_CONFLICT"));
         mvc.perform(get("/api/spaces/6").param("latitude","31.2304").param("longitude","121.4737").session(login("student"))).andExpect(status().isOk());
     }
 }

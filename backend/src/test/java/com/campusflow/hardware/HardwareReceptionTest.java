@@ -48,7 +48,7 @@ class HardwareReceptionTest {
         var s=spaces.selectById(6);
         spaceService.save(6L,new com.campusflow.space.SpaceInput(s.name,s.type,s.address,s.latitude,s.longitude,capacity,s.openTime,s.closeTime,
             java.util.Arrays.stream(s.openDays.split(",")).map(Integer::valueOf).toList(),s.allDay,
-            java.util.Arrays.asList(s.facilities.split(",")),s.description,enabled,"GCJ02"),"data_admin");
+            java.util.Arrays.asList(s.facilities.split(",")),s.description,enabled,"GCJ02",s.version),"data_admin");
     }
     @Test void invalidHardwareAllowsManagementButNotCapacityReduction() {
         service.telemetry(new Telemetry("AREA_A_001",now(),4294967295L,null,false));

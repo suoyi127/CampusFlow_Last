@@ -2,6 +2,7 @@ package com.campusflow.review;
 
 import com.campusflow.auth.Account;
 import com.campusflow.common.BusinessException;
+import com.campusflow.recommendation.StudyPreferenceStore;
 import com.campusflow.space.SpaceService;
 import com.campusflow.system.AuditService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
@@ -21,8 +22,11 @@ public class ReviewService {
     private final JdbcTemplate jdbc;
     private final AuditService audit;
     private final Clock clock;
-    public ReviewService(ReviewMapper mapper,SpaceService spaces,JdbcTemplate jdbc,AuditService audit,Clock clock) {
+    private final StudyPreferenceStore studyPreferences;
+    public ReviewService(ReviewMapper mapper,SpaceService spaces,JdbcTemplate jdbc,AuditService audit,Clock clock,
+                         StudyPreferenceStore studyPreferences) {
         this.mapper=mapper;this.spaces=spaces;this.jdbc=jdbc;this.audit=audit;this.clock=clock;
+        this.studyPreferences=studyPreferences;
     }
     private static void requireRole(Account actor,String role) {
         if (!actor.role.equals(role)) throw new BusinessException(403,"FORBIDDEN","当前角色不能执行该操作");
@@ -59,6 +63,7 @@ public class ReviewService {
         review.status="PENDING";review.updatedAt=now();
         boolean created=review.id==null;
         if (created) mapper.insert(review);else mapper.updateById(review);
+        studyPreferences.markChanged(actor.id);
         audit.record(actor.username,created?"REVIEW_SUBMIT":"REVIEW_MODIFY","review:"+review.id,"version="+review.version);
         return view(review.id);
     }
@@ -69,6 +74,7 @@ public class ReviewService {
         checkVersion(review,expected);
         if (review.status.equals("WITHDRAWN")) throw new BusinessException(409,"INVALID_REVIEW_STATE","评价已撤回");
         review.status="WITHDRAWN";review.version++;review.updatedAt=now();mapper.updateById(review);
+        studyPreferences.markChanged(actor.id);
         audit.record(actor.username,"REVIEW_WITHDRAW","review:"+review.id,"用户撤回评价");
         return view(review.id);
     }

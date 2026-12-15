@@ -14,6 +14,23 @@ import static org.junit.jupiter.api.Assertions.*;
 @AutoConfigureMockMvc
 class RealDatabaseIntegrationTest {
     @Autowired JdbcTemplate jdbc;
+    @Autowired com.campusflow.space.SpaceService spaces;
+    @Autowired com.campusflow.recommendation.RecommendationService recommendations;
+
+    @Test @org.springframework.transaction.annotation.Transactional
+    void confirmedClassroomCanBeFoundFromCampusOrigin() {
+        var room = spaces.all().getFirst();
+        assertTrue(room.openDays.isEmpty());
+        var input = new com.campusflow.space.SpaceInput(room.name,room.type,room.address,room.latitude,room.longitude,
+            room.capacity,"08:00","22:00",java.util.List.of(1,2,3,4,5,6,7),true,java.util.List.of("SEAT"),
+            "开放时间已核实",true,"GCJ02",room.version);
+        var updated = spaces.save(room.id,input,"data_admin");
+        assertEquals(2L,updated.version);
+        var query = new com.campusflow.recommendation.SpaceQuery(room.name,null,27.895403,112.923703,3000d,
+            null,null,null,true,null,0,"SCORE",1,20);
+        assertEquals(1,recommendations.list(query).get("total"));
+    }
+
     @Autowired MockMvc mvc;
     @Test void freshRealDatabaseContainsClassroomCatalogWithoutSampleAccountsOrHardware() {
         for(String table:new String[]{"sys_user","hardware_device","hardware_record"})

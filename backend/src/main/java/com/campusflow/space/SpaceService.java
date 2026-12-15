@@ -29,6 +29,8 @@ public class SpaceService {
         return space;
     }
     @Transactional public StudySpace save(Long id, SpaceInput input, String actor) {
+        if (id == null && input.coordinateSystem() == null)
+            throw new BusinessException(400,"COORDINATES_UNCONFIRMED","新增空间请确认 GCJ02 坐标");
         if (input.coordinateSystem()!=null && !"GCJ02".equals(input.coordinateSystem()))
             throw new BusinessException(400,"INVALID_COORDINATES","仅支持高德 GCJ02 坐标");
         if (!Set.of("LIBRARY","CLASSROOM","DISCUSSION","OUTDOOR","STUDY_ROOM","CAFE").contains(input.type()))
@@ -45,6 +47,9 @@ public class SpaceService {
         if (id != null && !"GCJ02".equals(space.coordinateSystem) && input.coordinateSystem()==null)
             throw new BusinessException(400,"COORDINATES_UNCONFIRMED","请确认空间位置并明确使用 GCJ02 坐标");
         if (id != null) {
+            // 行锁内比较编辑时读取的版本，防止后提交的旧表单覆盖新资料。
+            if (!Objects.equals(input.version(), space.version))
+                throw new BusinessException(409,"SPACE_VERSION_CONFLICT","空间已被修改，请重新加载后编辑");
             // 与硬件接收共用空间行锁，容量校验和写入期间不会新增签到。
             if (hardware.bound(id) && input.capacity() < space.capacity) {
                 var reading = hardware.capacityPeople(space);
@@ -54,6 +59,7 @@ public class SpaceService {
                     throw new BusinessException(409, "CAPACITY_TOO_SMALL", "容量不能低于当前在场人数 " + reading.count());
             }
         }
+        space.version = id == null ? 1L : space.version + 1;
         space.dataOrigin = "REAL";
         space.name = input.name().trim(); space.type = input.type(); space.address = input.address().trim();
         space.latitude = input.latitude(); space.longitude = input.longitude(); space.capacity = input.capacity();

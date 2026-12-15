@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, reactive, ref } from 'vue'
+import { campusOrigin } from '../filters'
 import { loadAMap } from '../maps/amap'
 import { browserLocation } from '../maps/browser-location'
 import { callbackRequest, LatestSelection, validLocation } from '../maps/location'
@@ -8,7 +9,7 @@ const props = withDefaults(defineProps<{ initial?: MapLocation; allowLocate?: bo
 const emit = defineEmits<{ confirm: [point: MapLocation]; cancel: [] }>()
 const container = ref<HTMLElement>()
 const draft = ref<MapLocation | null>(props.initial ? { ...props.initial } : null)
-const manual = reactive({ longitude: props.initial?.longitude ?? 121.4737, latitude: props.initial?.latitude ?? 31.2304 })
+const manual = reactive({ longitude: props.initial?.longitude ?? campusOrigin.longitude, latitude: props.initial?.latitude ?? campusOrigin.latitude })
 const keyword = ref(''), results = ref<Poi[]>([]), error = ref(''), note = ref(''), loading = ref(false), searching = ref(false), locating = ref(false)
 const selection = new LatestSelection()
 let map: AMapMap | undefined, marker: AMapMarker | undefined, circle: unknown, sdk: AMapSdk | undefined, disposed = false
