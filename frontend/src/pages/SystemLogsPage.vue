@@ -7,7 +7,10 @@ import type { SystemLog } from '../systemTypes'
 import { usePolling } from '../usePolling'
 const result = ref<Page<SystemLog> | null>(null), page = ref(1), applied = ref('')
 const filters = reactive({ actor: '', action: '', updatedFrom: '', updatedTo: '' })
-const { loading, error, refresh } = usePolling(async signal => { result.value = await api<Page<SystemLog>>(`/system/logs?${applied.value}&page=${page.value}&pageSize=20`, { signal }) })
+const { loading, error, refresh } = usePolling(async signal => {
+  const response = await api<Page<SystemLog>>(`/system/logs?${applied.value}&page=${page.value}&pageSize=20`, { signal })
+  if (!signal.aborted) result.value = response
+})
 function filter() {
   if (filters.updatedFrom && filters.updatedTo && filters.updatedFrom > filters.updatedTo) return
   const query = new URLSearchParams()

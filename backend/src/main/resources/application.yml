@@ -24,6 +24,12 @@ mybatis-plus:
   configuration:
     map-underscore-to-camel-case: true
 campusflow:
+  study-profile:
+    enabled: ${CF_STUDY_PROFILE_ENABLED:false}
+    endpoint: ${CF_STUDY_PROFILE_ENDPOINT:}
+    model: ${CF_STUDY_PROFILE_MODEL:}
+    api-key: ${CF_STUDY_PROFILE_API_KEY:}
+    refresh-interval: ${CF_STUDY_PROFILE_INTERVAL:PT15M}
   checkin:
     # 兼容旧配置，仅首次导入数据库；日常绑定由数据管理员在设备管理页面维护。
     device-bindings: ${CF_CHECKIN_DEVICE_BINDINGS:}

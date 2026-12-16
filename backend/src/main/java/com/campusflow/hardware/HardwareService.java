@@ -4,6 +4,8 @@ import com.campusflow.common.BusinessException;
 import com.campusflow.space.*;
 import com.campusflow.status.*;
 import com.campusflow.system.ConfigService;
+import com.campusflow.system.RuntimeConfig;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import jakarta.validation.Validator;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
@@ -112,32 +114,77 @@ public class HardwareService {
     }
     @Transactional(readOnly=true, isolation=Isolation.REPEATABLE_READ)
     public SpaceStatus current(StudySpace space,Instant now,long run) {
-        var config=configs.current(); String device=bindings.device(space.id);
-        // 同秒内的多个按键用数值序号排序；事件优先于同秒遥测，历史重投不改变排序。
-        var peopleRows=jdbc.queryForList("SELECT * FROM hardware_record WHERE space_id=? AND device_id=? ORDER BY sampled_at DESC,CASE WHEN kind='EVENT' THEN 1 ELSE 0 END DESC,event_sequence DESC,id DESC LIMIT 1",space.id,device);
-        var noiseRows=jdbc.queryForList("SELECT * FROM hardware_record WHERE space_id=? AND device_id=? AND kind='TELEMETRY' ORDER BY sampled_at DESC,id DESC LIMIT 1",space.id,device);
-        var lastReceipt=jdbc.queryForObject("SELECT MAX(received_at) FROM hardware_record WHERE space_id=? AND device_id=?",LocalDateTime.class,space.id,device);
-        boolean enabled=Boolean.TRUE.equals(jdbc.queryForObject("SELECT enabled FROM hardware_device WHERE device_id=?",Boolean.class,device));
-        String online=enabled && lastReceipt!=null && "VALID".equals(StatusService.state(lastReceipt.toInstant(ZoneOffset.UTC),now,config.validitySeconds())) ? "ONLINE" : "OFFLINE";
-        Instant peopleAt=peopleRows.isEmpty()?null:time(peopleRows.getFirst().get("sampled_at"));
-        Instant noiseAt=noiseRows.isEmpty()?null:time(noiseRows.getFirst().get("sampled_at"));
+        return snapshots(List.of(space), now, configs.current(), run).get(space.id);
+    }
+
+    // 一次取出候选空间的最新快照，再批量读取有效时间窗，避免每个空间往返数据库。
+    public Map<Long, SpaceStatus> snapshots(List<StudySpace> spaces, Instant now, RuntimeConfig config, long run) {
+        var result = new HashMap<Long, SpaceStatus>();
+        if (spaces.isEmpty()) return result;
+        var db = new NamedParameterJdbcTemplate(jdbc);
+        var args = Map.of("ids", spaces.stream().map(s -> s.id).toList(),
+            "start", LocalDateTime.ofInstant(now.minusSeconds(config.noiseWindowSeconds()), ZoneOffset.UTC),
+            "end", LocalDateTime.ofInstant(now, ZoneOffset.UTC));
+        var devices = db.queryForList("""
+            SELECT d.space_id,d.enabled,
+              (SELECT MAX(received_at) FROM hardware_record WHERE space_id=d.space_id AND device_id=d.device_id) AS receipt,
+              (SELECT id FROM hardware_record WHERE space_id=d.space_id AND device_id=d.device_id
+               ORDER BY sampled_at DESC,CASE WHEN kind='EVENT' THEN 1 ELSE 0 END DESC,event_sequence DESC,id DESC LIMIT 1) AS people_id,
+              (SELECT id FROM hardware_record WHERE space_id=d.space_id AND device_id=d.device_id AND kind='TELEMETRY'
+               ORDER BY sampled_at DESC,id DESC LIMIT 1) AS noise_id
+            FROM hardware_device d WHERE d.space_id IN (:ids)
+            """, args);
+        var ids = new HashSet<Long>();
+        var bySpace = new HashMap<Long, StudySpace>();
+        spaces.forEach(s -> bySpace.put(s.id,s));
+        for (var d : devices) {
+            for (String key : List.of("people_id","noise_id"))
+                if (d.get(key) instanceof Number id) ids.add(id.longValue());
+        }
+        var records = new HashMap<Long,Map<String,Object>>();
+        var windows = new HashMap<Long,List<Double>>();
+        if (!ids.isEmpty()) {
+            for (var row : db.queryForList("SELECT id,sampled_at,headcount,people_valid,sound_valid,noise_valid,decibel FROM hardware_record WHERE id IN (:ids)",Map.of("ids",ids)))
+                records.put(((Number)row.get("id")).longValue(),row);
+            db.query("""
+                SELECT r.space_id,r.decibel FROM hardware_record r JOIN hardware_device d
+                ON r.space_id=d.space_id AND r.device_id=d.device_id
+                WHERE r.space_id IN (:ids) AND r.kind='TELEMETRY' AND r.sound_valid=TRUE AND r.noise_valid=TRUE
+                  AND r.sampled_at BETWEEN :start AND :end ORDER BY r.space_id,r.decibel
+                """,args,(org.springframework.jdbc.core.RowCallbackHandler) rs ->
+                    windows.computeIfAbsent(rs.getLong(1), key -> new ArrayList<>()).add(rs.getDouble(2)));
+        }
+        for (var d : devices) {
+            long id = ((Number)d.get("space_id")).longValue();
+            var people = d.get("people_id") instanceof Number n ? records.get(n.longValue()) : null;
+            var noise = d.get("noise_id") instanceof Number n ? records.get(n.longValue()) : null;
+            result.put(id, status(bySpace.get(id), now, run, config, Boolean.TRUE.equals(d.get("enabled")),
+                d.get("receipt")==null ? null : time(d.get("receipt")), people, noise, windows.getOrDefault(id,List.of())));
+        }
+        return result;
+    }
+
+    private SpaceStatus status(StudySpace space, Instant now, long run, RuntimeConfig config, boolean enabled,
+                               Instant lastReceipt, Map<String,Object> peopleRow, Map<String,Object> noiseRow, List<Double> window) {
+        String online=enabled && lastReceipt!=null && "VALID".equals(StatusService.state(lastReceipt,now,config.validitySeconds())) ? "ONLINE" : "OFFLINE";
+        Instant peopleAt=peopleRow==null?null:time(peopleRow.get("sampled_at"));
+        Instant noiseAt=noiseRow==null?null:time(noiseRow.get("sampled_at"));
         String peopleState=StatusService.state(peopleAt,now,config.validitySeconds());
         String noiseState=StatusService.state(noiseAt,now,config.validitySeconds());
-        long count=peopleRows.isEmpty()?0:((Number)peopleRows.getFirst().get("headcount")).longValue();
-        if(count>space.capacity || (!peopleRows.isEmpty() && !Boolean.TRUE.equals(peopleRows.getFirst().get("people_valid")))) peopleState="INVALID";
-        if(!noiseRows.isEmpty() && (!Boolean.TRUE.equals(noiseRows.getFirst().get("sound_valid")) || !Boolean.TRUE.equals(noiseRows.getFirst().get("noise_valid")))) noiseState="INVALID";
+        long count=peopleRow==null?0:((Number)peopleRow.get("headcount")).longValue();
+        if(count>space.capacity || (peopleRow!=null && !Boolean.TRUE.equals(peopleRow.get("people_valid")))) peopleState="INVALID";
+        if(noiseRow!=null && (!Boolean.TRUE.equals(noiseRow.get("sound_valid")) || !Boolean.TRUE.equals(noiseRow.get("noise_valid")))) noiseState="INVALID";
         if("OFFLINE".equals(online)) {
             noiseState="OFFLINE";
             if(!enabled) peopleState="OFFLINE";
         }
         Integer people="VALID".equals(peopleState)?(int)count:null;
-        Double db="VALID".equals(noiseState)?((Number)noiseRows.getFirst().get("decibel")).doubleValue():null;
+        Double db="VALID".equals(noiseState)?((Number)noiseRow.get("decibel")).doubleValue():null;
         Double typical=null;
         if(db!=null) {
-            var window=jdbc.queryForList("SELECT decibel FROM hardware_record WHERE space_id=? AND device_id=? AND kind='TELEMETRY' AND sound_valid=TRUE AND noise_valid=TRUE AND sampled_at>=? AND sampled_at<=? ORDER BY decibel",Double.class,space.id,device,LocalDateTime.ofInstant(now.minusSeconds(config.noiseWindowSeconds()),ZoneOffset.UTC),LocalDateTime.ofInstant(now,ZoneOffset.UTC));
             if(!window.isEmpty()) typical=StatusService.median(window);
         }
-        return new SpaceStatus(space.id,run,peopleRows.isEmpty()?null:((Number)peopleRows.getFirst().get("id")).longValue(),people,space.capacity,people==null?null:(double)people/space.capacity,db,typical,typical==null?null:StatusService.quietLevel(typical),peopleState,noiseState,online,peopleAt,noiseAt,now,config.validitySeconds(),"HARDWARE");
+        return new SpaceStatus(space.id,run,peopleRow==null?null:((Number)peopleRow.get("id")).longValue(),people,space.capacity,people==null?null:(double)people/space.capacity,db,typical,typical==null?null:StatusService.quietLevel(typical),peopleState,noiseState,online,peopleAt,noiseAt,now,config.validitySeconds(),"HARDWARE");
     }
     @Transactional(readOnly=true, isolation=Isolation.REPEATABLE_READ)
     public Map<String,Object> records(Long space,String device,Kind kind,int page,int size) {

@@ -28,6 +28,28 @@ class ReviewIntegrationTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired PasswordEncoder encoder;
     @Autowired com.campusflow.space.SpaceMapper spaceMapper;
+    @Autowired com.campusflow.review.ReviewService reviews;
+    @Autowired com.campusflow.space.SpaceService spaces;
+
+    @Test void restrictSummaryToCandidatesAndReflectRevocation() throws Exception {
+        var user = login("student");
+        var admin = login("data_admin");
+        var approved = decision(admin, submit(user, 5, 3, 0), "APPROVE", "");
+        Assertions.assertTrue(reviews.summaries(java.util.List.of()).isEmpty());
+        Assertions.assertTrue(reviews.summaries(java.util.List.of(7L)).isEmpty());
+        Assertions.assertEquals(1, reviews.summaries(java.util.List.of(6L)).get(6L).count());
+        decision(admin, approved, "REVOKE", "修改后重新提交");
+        Assertions.assertTrue(reviews.summaries(java.util.List.of(6L)).isEmpty());
+    }
+
+    @Test void staticCandidatesUseLiteralNameAndEnabledType() {
+        var room = spaces.get(6L);
+        Assertions.assertTrue(spaces.recommendationCandidates(" " + room.name + " ", room.type)
+            .stream().anyMatch(s -> java.util.Objects.equals(s.id, room.id)));
+        Assertions.assertTrue(spaces.recommendationCandidates("%_", null).isEmpty());
+        Assertions.assertTrue(spaces.recommendationCandidates(room.name, "UNKNOWN").isEmpty());
+    }
+
     @BeforeEach void secondUser() {
         jdbc.update("INSERT INTO sys_user(username,password_hash,role,enabled,created_at) VALUES(?,?,'USER',TRUE,CURRENT_TIMESTAMP)","review_test_other",encoder.encode("Demo@123456"));
     }
@@ -93,6 +115,25 @@ class ReviewIntegrationTest {
             .andExpect(status().isConflict());
         Assertions.assertEquals(1L,jdbc.queryForObject("SELECT COUNT(*) FROM space_review WHERE space_id=6",Long.class));
         decision(admin,changed,"APPROVE","");
+    }
+    @Test void recommendationProfileIsScopedToTheAccountAndInvalidatedByReviewEdits() throws Exception {
+        String path = "/api/user/recommendation-profile";
+        var user = login("student");
+        var other = login("review_test_other");
+        var review = submit(user, 1, 4, 0);
+        var profile = json.writeValueAsString(Map.of("preferences", java.util.List.of(Map.of(
+            "aspect", "QUIET", "direction", "AVOID", "strength", 5,
+            "evidenceReviewIds", java.util.List.of(review.get("id").asLong())))));
+        jdbc.update("UPDATE user_study_profile SET profile_json = ?, next_attempt_at = NULL WHERE user_id = ?",
+            profile, review.get("userId").asLong());
+
+        mvc.perform(get(path)).andExpect(status().isUnauthorized());
+        mvc.perform(get(path).session(login("data_admin"))).andExpect(status().isForbidden());
+        mvc.perform(get(path).session(other)).andExpect(status().isOk()).andExpect(jsonPath("preferences").isEmpty());
+        mvc.perform(get(path).session(user)).andExpect(status().isOk()).andExpect(jsonPath("preferences[0].aspect").value("QUIET"));
+
+        submit(user, 5, 4, review.get("version").asLong());
+        mvc.perform(get(path).session(user)).andExpect(status().isOk()).andExpect(jsonPath("preferences").isEmpty());
     }
     @Test void validationOwnershipRoleAndDisabledSpaceAreEnforced() throws Exception {
         var user=login("student"); var other=login("review_test_other"); var admin=login("data_admin"); var server=login("server_admin");

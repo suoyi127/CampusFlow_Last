@@ -16,6 +16,7 @@ function adopt(config: RuntimeConfig) {
 }
 const { error, loading, refresh } = usePolling(async signal => {
   const config = await api<RuntimeConfig>('/system/config', { signal })
+  if (signal.aborted) return
   // 新配置仅更新提示，避免轮询覆盖管理员尚未提交的参数。
   if (!current.value || config.version >= current.value.version) current.value = config
   if (!baseline.value) adopt(config)

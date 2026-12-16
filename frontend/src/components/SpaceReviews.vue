@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { onUnmounted, ref } from 'vue'
 import { account, api } from '../api'
 import type { MySpaceReview, PublicReviewPage, ReviewView } from '../reviewTypes'
 import { reviewIsOlder } from '../reviewTypes'
@@ -13,23 +13,69 @@ const own = ref<MySpaceReview | null>(null)
 const ownError = ref('')
 const ownLoading = ref(false)
 const page = ref(1)
+const requestedPage = ref(1)
 const { loading, error, refresh } = usePolling(async signal => {
-  published.value = await api<PublicReviewPage>(`/spaces/${props.spaceId}/reviews?page=${page.value}&pageSize=5`, { signal })
+  const fetchPage = (number: number) =>
+    api<PublicReviewPage>(`/spaces/${props.spaceId}/reviews?page=${number}&pageSize=5`, { signal })
+  let target = requestedPage.value
+  let response = await fetchPage(target)
+  // 评价撤回或审核后末页可能消失，回到最后一个可用页。
+  const last = Math.max(1, Math.ceil(response.total / 5))
+  if (target > last) {
+    target = last
+    response = await fetchPage(target)
+  }
+  // 页码与内容在同一次渲染提交，失败保留原页并可重试。
+  if (signal.aborted) return
+  published.value = response
+  requestedPage.value = page.value = target
   await loadOwn(signal)
 })
-async function loadOwn(signal?: AbortSignal) {
-  if (account.value?.role !== 'USER') return
-  ownLoading.value = true
-  try {
-    const latest = await api<MySpaceReview>(`/user/reviews/${props.spaceId}`, { signal })
-    // 保存期间启动的旧查询可能更晚返回，不能把已确认的新版本回退。
-    if (!reviewIsOlder(own.value?.review ?? null, latest.review)) own.value = latest
-    ownError.value = ''
-  }
-  catch (failure) { ownError.value = failure instanceof Error ? failure.message : '本人评价加载失败' }
-  finally { ownLoading.value = false }
+function changePage(next: number) {
+  if (loading.value) return
+  requestedPage.value = next
+  void refresh()
 }
-function saved(review: ReviewView) { own.value = { review, spaceEnabled: review.spaceEnabled }; void refresh() }
+let ownRequest: AbortController | undefined
+
+function cancelOwn() {
+  ownRequest?.abort()
+  ownRequest = undefined
+  ownLoading.value = false
+}
+onUnmounted(cancelOwn)
+
+async function loadOwn(parent?: AbortSignal) {
+  if (account.value?.role !== 'USER' || parent?.aborted) return
+  // 手动重试也拥有独立的取消句柄，父轮询只能取消自己启动的子请求。
+  cancelOwn()
+  const request = new AbortController()
+  ownRequest = request
+  const abort = () => request.abort()
+  parent?.addEventListener('abort', abort, { once: true })
+  ownLoading.value = true
+  ownError.value = ''
+  try {
+    const latest = await api<MySpaceReview>(`/user/reviews/${props.spaceId}`, { signal: request.signal })
+    if (request.signal.aborted || ownRequest !== request) return
+    if (!reviewIsOlder(own.value?.review ?? null, latest.review)) own.value = latest
+  } catch (failure) {
+    if (request.signal.aborted || ownRequest !== request) return
+    ownError.value = failure instanceof Error ? failure.message : '本人评价加载失败'
+  } finally {
+    parent?.removeEventListener('abort', abort)
+    if (ownRequest === request) {
+      ownRequest = undefined
+      ownLoading.value = false
+    }
+  }
+}
+function saved(review: ReviewView) {
+  cancelOwn()
+  ownError.value = ''
+  own.value = { review, spaceEnabled: review.spaceEnabled }
+  void refresh()
+}
 </script>
 
 <template>
@@ -47,7 +93,7 @@ function saved(review: ReviewView) { own.value = { review, spaceEnabled: review.
         </article>
       </div>
       <p v-if="!published.items.length" class="muted">暂无已通过的评价。</p>
-      <el-pagination v-if="published.total > 5" v-model:current-page="page" :page-size="5" :total="published.total" layout="prev, pager, next" @current-change="refresh" />
+      <el-pagination v-if="published.total > 5" :current-page="page" :disabled="loading" :page-size="5" :total="published.total" layout="prev, pager, next" @current-change="changePage" />
     </template>
   </section>
   <section v-if="account?.role === 'USER'" class="panel detail-panel"><h2>我的评价</h2>

@@ -14,6 +14,50 @@ import static org.junit.jupiter.api.Assertions.*;
 @AutoConfigureMockMvc
 class RealDatabaseIntegrationTest {
     @Autowired JdbcTemplate jdbc;
+    @Autowired org.mybatis.spring.SqlSessionTemplate session;
+    @Autowired com.campusflow.space.SpaceService spaces;
+    @Autowired com.campusflow.recommendation.RecommendationService recommendations;
+
+    @Test @org.springframework.transaction.annotation.Transactional
+    void confirmedClassroomCanBeFoundFromCampusOrigin() {
+        var room = spaces.all().getFirst();
+        assertTrue(room.openDays.isEmpty());
+        var input = new com.campusflow.space.SpaceInput(room.name,room.type,room.address,room.latitude,room.longitude,
+            room.capacity,"08:00","22:00",java.util.List.of(1,2,3,4,5,6,7),true,java.util.List.of("SEAT"),
+            "开放时间已核实",true,"GCJ02",room.version);
+        var updated = spaces.save(room.id,input,"data_admin");
+        assertEquals(2L,updated.version);
+        var query = new com.campusflow.recommendation.SpaceQuery(room.name,null,27.895403,112.923703,3000d,
+            null,null,null,true,null,0,"SCORE",1,20);
+        assertEquals(1,recommendations.list(query).get("total"));
+    }
+
+    @Test @org.springframework.transaction.annotation.Transactional
+    void rankingVersionCoversUnpagedMembersAndOrder() {
+        // JDBC 直接写入不会清理 MyBatis 一级缓存，模拟下一次独立分页请求前显式清空。
+        var ids = spaces.all().stream().map(room -> room.id).sorted().limit(3).toList();
+        jdbc.update("UPDATE study_space SET enabled=TRUE WHERE id IN (?,?)", ids.get(0), ids.get(1));
+        session.clearCache();
+        var first = new com.campusflow.recommendation.SpaceQuery(null,null,27.895403,112.923703,3000d,
+            null,null,null,false,null,0,"DISTANCE",1,1);
+        var second = new com.campusflow.recommendation.SpaceQuery(null,null,27.895403,112.923703,3000d,
+            null,null,null,false,null,0,"DISTANCE",2,10);
+        var result = recommendations.list(first);
+        assertEquals(2, result.get("total"));
+        var version = result.get("rankingVersion");
+        assertNotNull(version);
+        assertEquals(version, recommendations.list(second).get("rankingVersion"));
+        jdbc.update("UPDATE study_space SET enabled=FALSE WHERE id=?", ids.get(1));
+        jdbc.update("UPDATE study_space SET enabled=TRUE WHERE id=?", ids.get(2));
+        session.clearCache();
+        var replaced = recommendations.list(first);
+        assertEquals(2, replaced.get("total"));
+        assertNotEquals(version, replaced.get("rankingVersion"));
+        jdbc.update("UPDATE study_space SET latitude=27.896403 WHERE id=?", ids.get(0));
+        session.clearCache();
+        assertNotEquals(replaced.get("rankingVersion"), recommendations.list(first).get("rankingVersion"));
+    }
+
     @Autowired MockMvc mvc;
     @Test void freshRealDatabaseContainsClassroomCatalogWithoutSampleAccountsOrHardware() {
         for(String table:new String[]{"sys_user","hardware_device","hardware_record"})

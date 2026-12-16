@@ -1,7 +1,12 @@
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
+import { resetFilters } from './filters'
 import type { Account } from './types'
 
 export const account = ref<Account | null>(null)
+// 在路由跳转前清空上一账号的定位与筛选条件。
+watch(account, (next, previous) => {
+  if (!next || next.id !== previous?.id) resetFilters()
+}, { flush: 'sync' })
 let csrf: { headerName: string; token: string } | null = null
 export class ApiFailure extends Error {
   constructor(public status: number, public code: string, message: string) { super(message) }
@@ -26,7 +31,7 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
     if (!response.ok) {
       const error = await response.json().catch(() => ({ code: 'REQUEST_FAILED', message: '请求失败，请稍后重试' }))
       if (response.status === 401 && !path.startsWith('/auth/login')) {
-        account.value = null
+        account.value = null; csrf = null
         window.dispatchEvent(new Event('campusflow-session-expired'))
       }
       throw new ApiFailure(response.status, error.code, error.message)
