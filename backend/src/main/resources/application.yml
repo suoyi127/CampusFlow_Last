@@ -29,6 +29,7 @@ campusflow:
     endpoint: ${CF_STUDY_PROFILE_ENDPOINT:}
     model: ${CF_STUDY_PROFILE_MODEL:}
     api-key: ${CF_STUDY_PROFILE_API_KEY:}
+    allowed-users: ${CF_STUDY_PROFILE_ALLOWED_USERS:}
     refresh-interval: ${CF_STUDY_PROFILE_INTERVAL:PT15M}
   checkin:
     # 兼容旧配置，仅首次导入数据库；日常绑定由数据管理员在设备管理页面维护。

@@ -37,6 +37,14 @@ public class StudyPreferenceModel {
         不添加解释、Markdown、教室ID、地址或任何实时数据。
         """;
     private static final int MAX_OUTPUT_LENGTH = 8192;
+    @Value("${campusflow.study-profile.allowed-users:}")
+    private Set<Long> allowedUsers = Set.of();
+
+    // 读取画像和调度任务共用授权范围，关闭服务或未授权时均拒绝访问。
+    public Set<Long> allowedUsers() {
+        return enabled() ? allowedUsers : Set.of();
+    }
+
     private final ObjectMapper json;
     private final URI endpoint;
     private final String model;
@@ -58,7 +66,7 @@ public class StudyPreferenceModel {
     }
 
     boolean enabled() {
-        return endpoint != null;
+        return endpoint != null && (!token.isEmpty() || "http".equals(endpoint.getScheme()));
     }
 
     StudyPreferenceProfile infer(List<InputReview> reviews) throws IOException, InterruptedException {
@@ -69,7 +77,7 @@ public class StudyPreferenceModel {
             var review = reviews.get(index);
             // 只提交模型分析所需的评分、文字和临时序号。永久账号与评价 ID 留在 CampusFlow。
             input.add(Map.of("index", index + 1, "environment_score", review.environmentScore(),
-                "facility_score", review.facilityScore(), "content", review.content()));
+                "facility_score", review.facilityScore(), "content", sanitize(review.content())));
         }
         var messages = List.of(Map.of("role", "system", "content", INSTRUCTIONS),
             Map.of("role", "user", "content", json.writeValueAsString(Map.of("reviews", input))));
@@ -81,6 +89,39 @@ public class StudyPreferenceModel {
         if (response.statusCode() != 200) throw new IOException("模型服务返回 HTTP " + response.statusCode());
         var content = json.readTree(response.body()).path("choices").path(0).path("message").path("content").asText();
         return decode(content, reviews);
+    }
+
+    // 只发送固定环境特征，不拼接用户原文；无法识别时仅保留评分。
+    private static final java.util.regex.Pattern STUDY_FEATURE = java.util.regex.Pattern.compile(
+        "非常吵|不够安静|不太安静|不拥挤|不宽敞|不太冷|不太热|不太吵|不吵|不安静|很吵|太吵|嘈杂|安静|噪声大|噪音大|隔音差|"
+        + "没有插座|找不到插座|插座少|插座不够|插座多|有插座|不能充电|可以充电|"
+        + "没座位|没有座位|座位少|座位充足|空位多|人少|人多|拥挤|宽敞|"
+        + "网络稳定性很差|网络稳定性差|网络不稳定|网络差|网速慢|网络稳定|没有空调|有空调|空调太冷|太冷|太热|闷热");
+
+    static String sanitize(String text) {
+        if (text == null) return "";
+        var features = new LinkedHashSet<String>();
+        var matches = STUDY_FEATURE.matcher(text);
+        // 优先匹配完整否定短语。遇到比较、双重否定等歧义语境时舍弃该特征。
+        int previous = 0;
+        while (matches.find()) {
+            var prefix = text.substring(previous, matches.start()).replace("非常", "");
+            previous = matches.end();
+            if (prefix.matches("(?s).*[不没未无非][^，。！？；、,;!?\n]*")) continue;
+            // 后置否定只影响当前特征，不把原句或修饰语传给模型。
+            var tail = text.substring(previous, Math.min(text.length(), previous + 12)).stripLeading();
+            if (tail.matches("(?s)^(倒是|是|倒|根本)?(谈不上|不可能|假的|不存在|并没有).*")) continue;
+            var feature = matches.group();
+            if (feature.equals("不太冷") || feature.equals("不太热")) continue;
+            features.add(switch (feature) {
+                case "不够安静", "不太安静" -> "不安静";
+                case "不拥挤" -> "人少";
+                case "非常吵" -> "嘈杂";
+                case "网络稳定性很差", "网络稳定性差", "网络不稳定" -> "网络差";
+                default -> feature;
+            });
+        }
+        return String.join("，", features);
     }
 
     StudyPreferenceProfile decode(String content, List<InputReview> reviews) throws IOException {
